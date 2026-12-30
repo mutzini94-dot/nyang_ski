@@ -24,6 +24,13 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:
 #menu h1{position:static;margin:0;font-weight:400;font-size:clamp(44px,9vw,92px);-webkit-text-stroke-width:10px}
 #menu p{-webkit-text-stroke-width:5px;position:static;margin:14px 0 0;font-size:clamp(18px,2.6vw,26px);line-height:1.4}
 #go{pointer-events:auto;font-family:inherit;font-size:30px;line-height:1;color:#fff;background:#e5484d;border:0;border-radius:18px;padding:20px 44px;box-shadow:0 6px 0 #a62b33;cursor:pointer}
+#pick{display:flex;flex-direction:column;align-items:center;gap:16px}
+#box{padding:6px;border-radius:18px;background:rgba(18,38,72,.82);pointer-events:auto}
+#levels{display:flex;gap:6px}#levels button{flex:1}
+#levels button{font-family:inherit;font-size:22px;line-height:1;color:#cfe0f7;background:none;border:0;border-radius:13px;padding:13px 22px;cursor:pointer}
+#levels button:hover{color:#fff}#levels button[aria-checked=true]{background:#fff;color:#1d3a66}
+#levels button:focus-visible{outline:3px solid #fff;outline-offset:2px}
+#tip{padding:11px 12px 7px;font-size:17px;line-height:1.3;color:#e4eefc;width:min(82vw,370px)}
 #go:hover{background:#ee5a5f}#go:active{transform:translateY(4px);box-shadow:0 2px 0 #a62b33}
 #go:focus-visible{outline:4px solid #fff;outline-offset:4px}
 body:not(.play) .hud{display:none}body.play #menu{display:none}
@@ -37,7 +44,7 @@ body:not(.play) .hud{display:none}body.play #menu{display:none}
 <div id="bar" class="hud"></div>
 <div id="msg" class="t" role="status"></div>
 <div id="count" class="t"></div>
-<div id="menu"><div><h1 id="title" class="t">냥치 스키 레이싱</h1><p id="desc" class="t"></p></div><button id="go">출발하기</button></div>
+<div id="menu"><div><h1 id="title" class="t">냥치 스키 레이싱</h1><p id="desc" class="t"></p></div><div id="pick"><div id="box"><div id="levels" role="radiogroup" aria-label="난이도"></div><div id="tip"></div></div><button id="go">출발하기</button></div></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script>
 const $ = id => document.getElementById(id);
@@ -48,7 +55,7 @@ const touch = matchMedia('(pointer:coarse)').matches;
 /* ---------- 조절하기 쉬운 값 ---------- */
 const LEN = 1500;                 // 코스 길이(m)
 const W = 7;                      // 길의 반폭(m)
-const V_CRUISE = 23, V_TUCK = 30, V_BRAKE = 9, V_DEEP = 12, V_BOOST = 38;   // 속도(m/s)
+const V_CRUISE = 23, V_TUCK = 30, V_BRAKE = 9, V_DEEP = 12, V_BOOST = 38, V_SLIDE = 19, SHARP = 4.3;   // 속도(m/s)
 const ME = { name: '냥치', fur: '#ffffff', suit: '#46699a', scarf: '#e5484d' };
 const RIVALS = [                  // v: 평균 속도. 뒤로 갈수록 앞에서 출발하고 빨라요
   { name: '크림냥', fur: '#fff1d6', suit: '#ff9cc0', scarf: '#ffffff', v: 22.0 },
@@ -59,6 +66,14 @@ const RIVALS = [                  // v: 평균 속도. 뒤로 갈수록 앞에�
   { name: '치즈냥', fur: '#ffc27a', suit: '#3a3445', scarf: '#7ed957', v: 27.4 },
   { name: '까망냥', fur: '#3a3445', suit: '#ff6b5a', scarf: '#ffffff', v: 28.2 },
 ];
+
+/* 난이도. slip: ↑로 달릴 때 커브에서 바깥으로 밀리는 세기, v: 냥치별 속도, ease: 70m 넘게 앞선 냥치가 늦추는 정도, gap: 장애물 간격(처음, 끝), pair: 두 개가 나란히 설 확률(처음, 끝), hole: 나란히 선 둘 사이(m) */
+const LEVELS = [
+  { name: '쉬움', slip: 0, v: RIVALS.map(k => k.v), ease: .92, tip: '느긋하게 달리며 추월해 보세요' },
+  { name: '보통', slip: .9, v: [22.3, 23.5, 24.7, 25.8, 26.7, 27.5, 28.2], ease: 1, gap: [30, 24], pair: [.05, .32], hole: 5.2, tip: '커브에서는 ↑를 잠깐 놓아야 덜 밀려요' },
+  { name: '어려움', slip: 1.3, v: [23, 24.3, 25.5, 26.7, 27.6, 28.3, 28.8], ease: 1, gap: [28, 19], pair: [.15, .55], hole: 4.6, tip: '커브에서 속도를 줄이고 점프대 가속을 노려요' },
+];
+let level = 1;
 
 /* ---------- 산길 모양: s = 달린 거리, u = 길 가운데에서 좌우로 벗어난 거리 ---------- */
 const cx = s => 34 * Math.sin(s * .0075) + 10 * Math.sin(s * .021 + .6);
@@ -507,9 +522,22 @@ const rampGeo = (() => { const g = new T.BufferGeometry(), l = -RAMP_L, h = RAMP
 const rampMat = (() => { const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d'); g.fillStyle = '#ffb02e'; g.fillRect(0, 0, 128, 128); g.strokeStyle = '#fff'; g.lineWidth = 13; [34, 74, 114].forEach(y => { g.beginPath(); g.moveTo(30, y); g.lineTo(64, y - 24); g.lineTo(98, y); g.stroke(); }); return new T.MeshLambertMaterial({ map: new T.CanvasTexture(c), side: T.DoubleSide, userData: { glow: .3 } }); })();
 seed = 1296538044;                // 눈사람과 점프대 배치를 고정
 const things = [];
-for (let s = 95, i = 0; s < LEN - 50; s += 30, i++) {
-  const ramp = i % 5 === 2, u = (rnd() * 2 - 1) * (ramp ? 3.5 : 5.6), m = ramp ? mesh(rampGeo, rampMat) : mesh(snowman);
-  m.position.set(cx(s) + u, cy(s), -s); m.rotation.set(Math.atan(d1(cy, s)) * (ramp ? 1 : 0), -Math.atan(d1(cx, s)), 0, 'YXZ'); scene.add(m); things.push({ s, u, ramp, m });
+const pool = { ramp: [], snow: [] };
+function put(s, u, ramp) {
+  const p = pool[ramp ? 'ramp' : 'snow'], n = things.filter(t => t.ramp === ramp).length; if (!p[n]) { p[n] = ramp ? mesh(rampGeo, rampMat) : mesh(snowman); lit(p[n]); scene.add(p[n]); } const m = p[n];
+  m.position.set(cx(s) + u, cy(s), -s); m.rotation.set(Math.atan(d1(cy, s)) * (ramp ? 1 : 0), -Math.atan(d1(cx, s)), 0, 'YXZ'); m.visible = true; things.push({ s, u, ramp, m });
+}
+let placed = -1;
+function place(n) {               // 난이도에 맞춰 장애물을 다시 놓음. 배치는 난이도마다 늘 같음
+  if (placed === n) return; placed = n; things.length = 0; Object.values(pool).flat().forEach(m => { m.visible = false; }); const keep = seed, D = LEVELS[n]; seed = 1296538044 + n * 7;
+  if (!D.gap) for (let s = 95, i = 0; s < LEN - 50; s += 30, i++) { const ramp = i % 5 === 2; put(s, (rnd() * 2 - 1) * (ramp ? 3.5 : 5.6), ramp); }
+  else for (let s = 95, i = 0, side = 1; s < LEN - 50; i++) {
+    const t = s / LEN, ramp = i % 5 === 2, two = !ramp && rnd() < lerp(D.pair[0], D.pair[1], t);
+    if (two) { const c = (rnd() * 2 - 1) * 2.4; put(s, c - D.hole / 2, false); put(s, c + D.hole / 2, false); }
+    else { side = rnd() < .75 ? -side : side; put(s, ramp ? (rnd() * 2 - 1) * 3.5 : side * rnd() * 4.6, ramp); }
+    s += ramp ? 36 : lerp(D.gap[0], D.gap[1], t) + (two ? 4 : 0);                                    // 점프대 뒤에는 내려앉을 자리를 비움
+  }
+  seed = keep;
 }
 
 /* ---------- 스키 자국: 지나간 자리를 지도에 새기고, 가까운 눈밭의 표면을 그만큼 낮추고 올림 ---------- */
@@ -624,14 +652,16 @@ const flakeP = dots(500, .13), flakes = [...Array(500)].map(() => [Math.random()
 /* ---------- 게임 ---------- */
 const me = makeSkier(ME), rivals = RIVALS.map(makeSkier), all = [me, ...rivals];
 all.forEach(k => { const i = document.createElement('i'); i.style.background = k === me ? k.scarf : k.suit; if (k === me) i.className = 'me'; $('bar').append(i); k.dot = i; });
-const key = {}; let state = 'menu', clock = 0, count = 0, rank = 8, best = 0, camK = 0, shake = 0, msgT = 0;
-try { best = +localStorage.getItem('nyang-ski-best') || 0; } catch (e) {}
+const key = {}; let state = 'menu', clock = 0, count = 0, rank = 8, best = 0, camK = 0, shake = 0, msgT = 0, slid = false;
+const bestKey = () => 'nyang-ski-best' + (level ? '-' + level : '');
+function choose(n) { level = clamp(n, 0, LEVELS.length - 1); best = 0; try { best = +localStorage.getItem(bestKey()) || 0; localStorage.setItem('nyang-ski-level', level); } catch (e) {} [...$('levels').children].forEach((b, i) => b.setAttribute('aria-checked', i === level)); $('tip').textContent = touch ? LEVELS[level].tip.replace('↑를 잠깐 놓아야 덜 밀려요', '양쪽을 같이 눌러 속도를 줄여요') : LEVELS[level].tip; }
 const lerp = (a, b, k) => a + (b - a) * Math.min(1, k), clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const fmt = t => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`;
 const say = t => { $('msg').textContent = t; $('msg').classList.add('on'); msgT = 1.5; };
 let ac; function beep(f, d = .12, type = 'triangle', to = f) { if (!ac) return; const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime; o.type = type; o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(to, t + d); g.gain.setValueAtTime(.12, t); g.gain.exponentialRampToValueAtTime(.001, t + d); o.connect(g).connect(ac.destination); o.start(t); o.stop(t + d); }
 
 function reset() {
+  place(level); rivals.forEach((k, i) => { k.v0 = LEVELS[level].v[i]; }); slid = false;
   all.forEach((k, i) => { Object.assign(k, { s: i ? 6 + i * 6 : 0, u: i ? (i % 2 ? -3 : 3) : 0, uv: 0, v: 0, h: 0, vy: 0, boost: 0, stun: 0, spin: 0, lane: 0, laneT: 0, ahead: true, done: 0 }); k.face('dot w'); });
   tracks.reset();
   things.forEach(t => { t.hit = false; t.m.visible = true; }); clock = 0; rank = 8;
@@ -643,10 +673,10 @@ function start() {
 }
 function finish() {
   state = 'done'; msgT = .01; me.done = clock; const win = rank === 1, record = !best || clock < best;
-  if (record) { best = clock; try { localStorage.setItem('nyang-ski-best', best); } catch (e) {} }
+  if (record) { best = clock; try { localStorage.setItem(bestKey(), best); } catch (e) {} }
   me.face(rank <= 3 ? 'smile grin' : 'cry w'); [523, 659, 784, 1047].slice(0, rank <= 3 ? 4 : 2).forEach((f, i) => setTimeout(beep, i * 130, f, .2));
   $('title').textContent = win ? '1등이에요!' : `${rank}등으로 도착!`;
-  $('desc').textContent = `기록 ${fmt(clock)}${record ? ' (최고 기록!)' : ` · 최고 기록 ${fmt(best)}`}`; $('go').textContent = '다시 달리기';
+  $('desc').textContent = `${LEVELS[level].name} · 기록 ${fmt(clock)}${record ? ' (최고 기록!)' : ` · 최고 기록 ${fmt(best)}`}`; $('go').textContent = '다시 달리기';
   setTimeout(() => { if (state === 'done') document.body.classList.remove('play'); }, 1200);
 }
 
@@ -654,9 +684,13 @@ function move(k, dt, steer, want) {   // 스키어 한 명의 움직임 (나와 
   if (k.boost > 0) { k.boost -= dt; want = V_BOOST; }
   if (k.stun > 0) { k.stun -= dt; want = 7; steer *= .4; }
   if (Math.abs(k.u) > W + .3 && !k.h) want = Math.min(want, V_DEEP);
+  const tuck = want === V_TUCK, scrub = k === me && state === 'race' && !k.h && tuck && LEVELS[level].slip > 0 && Math.abs(curve(k.s)) * V_TUCK ** 2 > SHARP; if (scrub) want = V_SLIDE;   // 급한 커브에서 ↑를 누르면 스키가 옆으로 긁혀 오히려 느려짐
   k.v += clamp(want - k.v, -26 * dt, (k.boost > 0 ? 30 : 10) * dt);
   const grip = k.h ? .35 : 1;
-  k.uv = lerp(k.uv, steer * Math.min(10, k.v * .5) * grip - curve(k.s) * k.v * k.v * .35 * grip, dt * 7);
+  const D = LEVELS[level], bend = curve(k.s) * V_TUCK ** 2, mine = k === me && state === 'race'; if (mine) k.push = lerp(k.push || 0, tuck ? 1 : 0, dt * 6);
+  const slide = mine ? D.slip * bend * k.push : 0;   // ↑를 누른 채 커브를 돌면 바깥으로 밀림
+  if (!slid && scrub) { slid = true; say(touch ? '커브에서 밀려요! 양쪽을 같이 누르면 느려져요' : '커브에서 밀려요! ↑를 잠깐 놓아요'); }
+  k.uv = lerp(k.uv, steer * Math.min(10, k.v * .5) * grip - (curve(k.s) * k.v * k.v * .35 + slide) * grip, dt * 7);
   k.u = clamp(k.u + k.uv * dt, -W - 4, W + 4); const s0 = k.s; k.s += k.v * dt / Math.hypot(1, d1(cx, k.s));
   if (k.h || k.vy) { k.vy -= 20 * dt; k.h += k.vy * dt; if (k.h <= 0) { k.h = k.vy = 0; puff(k, 26, 0, 1.4); if (k === me) { k.boost = 1.1; shake = .25; k.face('star grin'); beep(300, .3, 'sawtooth', 900); } } }
   k.steer = steer;
@@ -671,9 +705,8 @@ function think(k, dt) {               // 라이벌: 차선을 바꿔 가며 눈�
   if ((k.laneT -= dt) < 0) { k.laneT = 1.5 + Math.random() * 2; k.lane = (Math.random() * 2 - 1) * 5; }
   for (const t of things) { const d = t.s - k.s; if (d > -RAMP_L && d < 20 && Math.abs(t.u - k.lane) < (t.ramp ? 3.6 : 2)) k.lane = t.u + (t.u > 0 ? -1 : 1) * (t.ramp ? 3.8 : 2.4); }
   for (const o of all) { const d = o.s - k.s; if (o !== k && d > 0 && d < 7 && Math.abs(o.u - k.u) < 1.4 && o.v < k.v) k.lane = clamp(o.u + (o.u > 0 ? -2.4 : 2.4), -5.5, 5.5); }
-  move(k, dt, clamp((k.lane - k.u) * .5 + curve(k.s) * k.v * .7, -1, 1), k.done ? 8 : k.v0 * (k.s - me.s > 70 ? .92 : 1));
+  move(k, dt, clamp((k.lane - k.u) * .5 + curve(k.s) * k.v * .7, -1, 1), k.done ? 8 : k.v0 * (k.s - me.s > 70 ? LEVELS[level].ease : 1));
 }
-rivals.forEach((k, i) => { k.v0 = RIVALS[i].v; });
 
 function step(dt) {
   if (msgT > 0 && (msgT -= dt) <= 0) $('msg').classList.remove('on');
@@ -730,6 +763,7 @@ void main() { gl_FragColor = g(vec2(0.)) * .25 + (g(vec2(1., 1.)) + g(vec2(-1., 
     const E = { t: { value: null }, own: { value: null }, px: { value: new T.Vector2() } }, widen = pass(E, `uniform sampler2D t, own; uniform vec2 px;
 void main() { vec4 s = texture2D(t, v) * .25, o = texture2D(own, v); for (int i = 0; i < 4; i++) { float a = float(i) * 1.5708; vec2 d = vec2(cos(a), sin(a)); s += texture2D(t, v + d * px) * .125 + texture2D(t, v + vec2(d.x - d.y, d.x + d.y) * px) * .0625; } gl_FragColor = vec4(o.rgb * .5 + s.rgb * .8, mix(s.a, o.a, .22)); }`);
     const G = { t: { value: mid.texture }, glow: { value: up[0].texture }, aspect: { value: 1 }, on: { value: 1 } }, look = pass(G, `uniform sampler2D t, glow; uniform float aspect, on;
+const float BRIGHT = 1.28;   // 전체 밝기
 vec3 aces(vec3 c) { c *= ${(1.15 / .6).toFixed(4)}; c = mat3(.59719, .076, .0284, .35458, .90834, .13383, .04823, .01566, .83777) * c; c = (c * (c + .0245786) - .000090537) / (c * (.983729 * c + .432951) + .238081); return clamp(mat3(1.60475, -.10208, -.00327, -.53108, 1.10813, -.07276, -.07367, -.00605, 1.07602) * c, 0., 1.); }
 vec3 srgb(vec3 c) { return mix(c * 12.92, 1.055 * pow(max(c, 1e-5), vec3(.41667)) - .055, step(.0031308, c)); }
 void main() {
@@ -737,17 +771,18 @@ void main() {
   if (on > .5) {
     /* 눈의 결: 넓게 밝은 곳은 노출을 낮추고, 주변보다 밝고 어두운 차이는 키움 */
     float around = exp(b.a) - .02, l = lum(c), bright = smoothstep(.22, .8, around), ratio = clamp((l + .02) / (around + .02), .35, 2.4);
-    c *= mix(1., .80, bright) * pow(ratio, .62 * bright);
+    c *= mix(1., .72, bright) * pow(ratio, .95 * bright);
     c += b.rgb * vec3(1.08, 1., .92) * .13;                                                        // 밝은 곳이 은은하게 번짐
   }
-  c = srgb(aces(c));
+  c = srgb(aces(c * (on > .5 ? BRIGHT : 1.)));
   if (on > .5) {
     c = mix(c, c * c * (3. - 2. * c), .55);                                                         // 대비: 가운데는 두고 어두운 곳은 더 깊게
     float y = lum(c); vec3 teal = vec3(-.055, .034, .012), warm = vec3(.095, .006, -.085) * (1. - .75 * smoothstep(.16, .42, max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b))));         // 어두운 곳은 청록, 밝은 곳은 주황
     teal *= 1. - smoothstep(.02, .14, c.r - max(c.g, c.b));                                            // 빨간 깃발과 목도리는 어두워도 빨갛게
     c += teal * (1. - smoothstep(.05, .55, y)) * smoothstep(-.02, .12, y + .04) + warm * smoothstep(.42, .88, y);
-    c = mix(vec3(lum(c)), c, 1.08);
-    vec2 e = (v - .5) * vec2(mix(1., aspect, .35), 1.); c *= 1. - .34 * smoothstep(.32, .86, length(e));   // 가장자리는 살짝 어둡게
+    c = pow(max(c, 0.), vec3(.80));                                                                 // 어두운 곳일수록 더 많이 밝힘
+    c = mix(vec3(lum(c)), c, 1.16);
+    vec2 e = (v - .5) * vec2(mix(1., aspect, .35), 1.); c *= 1. - .22 * smoothstep(.32, .86, length(e));   // 가장자리는 살짝 어둡게
     c += (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))) - .5) / 255.;   // 하늘에 색 띠가 생기지 않게
   }
   gl_FragColor = vec4(c, 1.);
@@ -809,12 +844,14 @@ function draw(dt, now) {
 }
 
 /* ---------- 조작 ---------- */
-addEventListener('keydown', e => { if (e.key.startsWith('Arrow')) { key[e.key] = true; e.preventDefault(); } else if ((e.key === 'Enter' || e.key === ' ') && !document.body.classList.contains('play')) { e.preventDefault(); start(); } });
+addEventListener('keydown', e => { if (e.key.startsWith('Arrow')) { if (!document.body.classList.contains('play') && !e.repeat) { if (e.key === 'ArrowLeft') choose(level - 1); if (e.key === 'ArrowRight') choose(level + 1); } key[e.key] = true; e.preventDefault(); } else if ((e.key === 'Enter' || e.key === ' ') && !document.body.classList.contains('play')) { e.preventDefault(); start(); } });
 addEventListener('keyup', e => { key[e.key] = false; });
 addEventListener('blur', () => { for (const k in key) key[k] = false; });
-const cv = $('gl'), hold = new Map(), turn = () => { const v = [...hold.values()]; key.ArrowLeft = v.includes('L'); key.ArrowRight = v.includes('R'); };
+const cv = $('gl'), hold = new Map(), turn = () => { const v = [...hold.values()]; const l = v.includes('L'), r = v.includes('R'); key.ArrowLeft = l && !r; key.ArrowRight = r && !l; key.ArrowDown = l && r; };
 cv.addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse') { hold.set(e.pointerId, e.clientX < innerWidth / 2 ? 'L' : 'R'); turn(); } });
 ['pointerup', 'pointercancel'].forEach(n => addEventListener(n, e => { if (hold.delete(e.pointerId)) turn(); }));
+LEVELS.forEach((d, i) => { const b = document.createElement('button'); b.textContent = d.name; b.setAttribute('role', 'radio'); b.addEventListener('click', () => { choose(i); b.blur(); }); $('levels').append(b); });
+{ let n = 1; try { const v = localStorage.getItem('nyang-ski-level'); if (v !== null) n = +v || 0; } catch (e) {} choose(n); place(level); }
 $('go').addEventListener('click', start);
 $('desc').innerHTML = touch ? '화면 왼쪽과 오른쪽을 눌러 방향을 바꿔요<br>냥치 일곱 마리를 모두 추월해 보세요' : '← → 방향 바꾸기 &nbsp; ↑ 빠르게 &nbsp; ↓ 천천히<br>냥치 일곱 마리를 모두 추월해 보세요';
 
